@@ -8,6 +8,7 @@
     "watch": "ng build --watch --configuration development",
     "test": "jest --runInBand",
     "test:coverage": "jest --coverage --runInBand",
+    "generate:mock-data": "tsc -p tsconfig.mock-data.json && node scripts/generate-mock-data.cjs",
     "lint": "ng lint"
   },
   "prettier": {

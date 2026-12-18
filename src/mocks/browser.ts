@@ -1,5 +1,7 @@
 import { setupWorker } from 'msw/browser';
 
-import { handlers } from './handlers';
+import { createBankingHandlers } from './handlers';
+import { BankingSimulation } from './simulation';
 
-export const worker = setupWorker(...handlers);
+export const simulation = new BankingSimulation();
+export const worker = setupWorker(...createBankingHandlers(simulation, window.location.origin));
