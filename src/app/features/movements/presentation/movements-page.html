@@ -1,0 +1,81 @@
+<main class="movements" aria-labelledby="movements-title">
+  <h2 id="movements-title">Movimientos</h2>
+  <p>Consulta los movimientos por fecha contable, descripción o referencia.</p>
+
+  @if (flow.accountsState() === 'loading') {
+    <p role="status">Cargando cuentas…</p>
+  } @else if (flow.accountsState() === 'error') {
+    <div role="alert">
+      <p>No fue posible cargar las cuentas.</p>
+      <button type="button" (click)="flow.loadAccounts(filters.getRawValue())">Reintentar</button>
+    </div>
+  } @else if (flow.accountsState() === 'empty') {
+    <p role="status">No hay cuentas disponibles.</p>
+  } @else {
+    <div class="filters">
+      <label for="account">Cuenta</label>
+      <select id="account" #accountSelect [value]="flow.selectedAccountId()"
+        (change)="flow.selectAccount(accountSelect.value)">
+        @for (account of flow.accounts(); track account.id) {
+          <option [value]="account.id">
+            {{ account.alias }} - {{ account.numeroEnmascarado }} - {{ account.moneda }}
+          </option>
+        }
+      </select>
+
+      <form [formGroup]="filters" (submit)="$event.preventDefault()">
+        <fieldset>
+          <legend>Fechas contables</legend>
+          <label for="from">Desde</label>
+          <input id="from" type="date" formControlName="desde" required
+            [attr.aria-invalid]="flow.validationMessage() ? true : null" />
+          <label for="to">Hasta</label>
+          <input id="to" type="date" formControlName="hasta" required
+            [attr.aria-invalid]="flow.validationMessage() ? true : null" />
+        </fieldset>
+        <label for="search">Buscar en descripción o referencia</label>
+        <input id="search" type="search" formControlName="q" autocomplete="off"
+          aria-describedby="search-help" />
+        <p id="search-help">Escribe al menos 3 caracteres o deja el campo vacío.</p>
+      </form>
+    </div>
+
+    @if (flow.validationMessage(); as message) {
+      <p role="alert">{{ message }}</p>
+    }
+    @if (flow.state() === 'loading') {
+      <p role="status">Cargando movimientos…</p>
+    } @else if (flow.state() === 'error') {
+      <div role="alert">
+        <p>{{ flow.errorMessage() }}</p>
+        <button type="button" (click)="flow.retry()">Reintentar consulta</button>
+      </div>
+    }
+
+    @if (flow.page(); as page) {
+      <section aria-label="Resumen del filtro">
+        <h3>Resumen del filtro</h3>
+        <dl class="summary">
+          <div><dt>Movimientos</dt><dd>{{ page.resumen.cantidad }}</dd></div>
+          <div><dt>Total de créditos</dt><dd>{{ flow.selectedCurrency() }} {{ page.resumen.totalCreditos }}</dd></div>
+          <div><dt>Total de débitos</dt><dd>{{ flow.selectedCurrency() }} {{ page.resumen.totalDebitos }}</dd></div>
+        </dl>
+      </section>
+
+      @if (flow.state() === 'empty') {
+        <p role="status">No se encontraron movimientos para estos filtros.</p>
+      } @else if (flow.state() === 'success') {
+        <app-movements-table [items]="page.items" [search]="flow.appliedSearch()" />
+        <nav class="pagination" aria-label="Páginas de movimientos">
+          <button type="button" [disabled]="flow.pageIndex() === 0" (click)="flow.previousPage()">
+            Anterior
+          </button>
+          <span>Página {{ flow.pageIndex() + 1 }}</span>
+          <button type="button" [disabled]="page.siguienteCursor === null" (click)="flow.nextPage()">
+            Siguiente
+          </button>
+        </nav>
+      }
+    }
+  }
+</main>

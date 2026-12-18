@@ -1,0 +1,30 @@
+<div class="table-scroll">
+  <table>
+    <caption>Movimientos de la página actual</caption>
+    <thead>
+      <tr>
+        <th scope="col">Fecha contable</th>
+        <th scope="col">Descripción</th>
+        <th scope="col">Referencia</th>
+        <th scope="col">Valor</th>
+        <th scope="col">Saldo</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (movement of items(); track movement.id) {
+        <tr>
+          <td>{{ movement.fechaContable }}</td>
+          <td><app-highlight-text [text]="movement.descripcion" [search]="search()" /></td>
+          <td>{{ movement.referencia }}</td>
+          <td>
+            <span [class.credit]="movement.naturaleza === 'C'" [class.debit]="movement.naturaleza === 'D'">
+              {{ movement.naturaleza === 'C' ? 'Entrada +' : 'Salida −' }}
+            </span>
+            {{ movement.moneda }} {{ movement.valor }}
+          </td>
+          <td>{{ movement.moneda }} {{ movement.saldo }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>

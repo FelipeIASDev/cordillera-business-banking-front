@@ -1,6 +1,6 @@
 # Cordillera Business Banking
 
-Angular 20 standalone application for DS-FE-20261119-yq29. This phase provides banking contracts, HTTP adapters and a development-only MSW API. Banking screens have not been implemented.
+Angular 20 standalone application for DS-FE-20261119-yq29. It includes a movements screen, banking contracts, HTTP adapters and a development-only MSW API. Transfers remain an API simulation; their screen has not been implemented.
 
 The [official statement](.github/instructions/enunciado-candidato.md) is the contract source. Architecture choices and explicit simulation assumptions are recorded in [DECISIONES.md](DECISIONES.md).
 
@@ -14,6 +14,10 @@ npm start
 ```
 
 Open `http://localhost:4200`. MSW starts before Angular boots. Only same-origin banking requests are intercepted.
+
+The root route opens `/movimientos`. The screen selects an account, displays its masked number and currency, and requests movements for the last 30 accounting dates (including today). Change both date inputs to `2026-10-01` and `2026-10-31` to see the historical mock data; a recent range correctly shows an empty state because the synthetic movements are from October 2026. Search by description or reference with at least three characters, or clear the search. Next/previous buttons follow opaque cursors without retaining every page in memory; the summary always comes from the API for the entire filter, not from the visible page.
+
+Changing the account, dates or query cancels the previous movement request and resets pagination. An invalid range or short search is shown without issuing a new request. HTTP 429 and 503 show an error and offer manual retry. HTTP 401 navigates to `/ingreso`, which is only a session-expired notice, not an authentication implementation. Description highlighting renders text nodes and `<mark>`, never untrusted HTML. The historical dataset remains in MSW memory rather than the presentation.
 
 ```bash
 npm test
@@ -70,6 +74,6 @@ All three endpoints share a rolling window of 10 accepted requests per second fo
 - Domain types and exact monetary helpers do not depend on Angular or MSW.
 - HTTP adapters return cold RxJS observables, preserve payload strings and propagate HTTP errors.
 - No session/account/transfer state is written to browser storage or navigation URLs.
-- There are no screens, login flow, inactivity warning, automatic 401 navigation or automatic retries in this phase.
-- API tests cover the 50,000-record traversal. They do not establish the future screen's two-second rendering or 150 MB memory targets.
+- There is no transfer screen, login flow, inactivity warning or automatic retry. The movements route navigates to a notice on HTTP 401.
+- API tests cover the 50,000-record traversal; component tests cover filters, cancellation, cursor navigation and visible states. These tests do not establish the screen's two-second rendering or 150 MB memory targets.
 - Browser accessibility, cross-browser behavior, CSP deployment, realistic network latency and the reference average response size still require end-to-end validation.

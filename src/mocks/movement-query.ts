@@ -1,8 +1,7 @@
+import { isValidSearch, validateDateRange } from '../app/features/movements/domain/movement-filter';
+
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAXIMUM_PAGE_SIZE = 200;
-const MAXIMUM_ACCOUNTING_DAYS = 92;
-const MILLISECONDS_PER_DAY = 86_400_000;
-const MINIMUM_SEARCH_LENGTH = 3;
 const CURSOR_VERSION = 1;
 const BASE64_BLOCK_SIZE = 4;
 
@@ -18,17 +17,6 @@ export interface MovementFilter {
   readonly cursor: string | null;
 }
 
-function accountingDate(value: string | null): string {
-  if (value === null || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw new InvalidFilterError('Las fechas son obligatorias y deben usar AAAA-MM-DD.');
-  }
-  const date = new Date(`${value}T00:00:00Z`);
-  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
-    throw new InvalidFilterError('La fecha contable no es valida.');
-  }
-  return value;
-}
-
 function pageSize(value: string | null): number {
   if (value === null) {
     return DEFAULT_PAGE_SIZE;
@@ -40,14 +28,16 @@ function pageSize(value: string | null): number {
 }
 
 export function parseMovementFilter(params: URLSearchParams): MovementFilter {
-  const desde = accountingDate(params.get('desde'));
-  const hasta = accountingDate(params.get('hasta'));
-  const days = (Date.parse(hasta) - Date.parse(desde)) / MILLISECONDS_PER_DAY + 1;
-  if (days < 1 || days > MAXIMUM_ACCOUNTING_DAYS) {
-    throw new InvalidFilterError('El rango debe incluir entre 1 y 92 fechas contables.');
+  const desde = params.get('desde') ?? '';
+  const hasta = params.get('hasta') ?? '';
+  const rangeError = validateDateRange(desde, hasta);
+  if (rangeError !== null) {
+    throw new InvalidFilterError(rangeError === 'required' || rangeError === 'invalid'
+      ? 'Las fechas son obligatorias y deben usar AAAA-MM-DD.'
+      : 'El rango debe incluir entre 1 y 92 fechas contables.');
   }
   const q = params.get('q') ?? '';
-  if (q.length > 0 && Array.from(q).length < MINIMUM_SEARCH_LENGTH) {
+  if (!isValidSearch(q)) {
     throw new InvalidFilterError('La busqueda debe contener al menos 3 caracteres.');
   }
   return { desde, hasta, q: q.toLowerCase(), limite: pageSize(params.get('limite')), cursor: params.get('cursor') };

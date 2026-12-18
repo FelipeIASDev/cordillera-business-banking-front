@@ -170,13 +170,31 @@ Inicio: pendiente de confirmación · Fin de la Parte 1: pendiente · Fin: pendi
 - **Consecuencias y trade-offs:** Prioridad de rechazo: saldo, tope, clave. El histórico de octubre es inmutable; no se agrega un movimiento por cada transferencia ni se simula liquidación posterior. Renovar la clave es un control del mock, no un endpoint.
 - **Dónde se ve:** [simulation.ts](src/mocks/simulation.ts), [handlers.spec.ts](src/mocks/handlers.spec.ts).
 
+### D-18 Movimientos paginados y filtros compartidos
+- **Tema:** presentación y rendimiento
+- **Contexto:** Una cuenta tiene 50.000 movimientos históricos; el contrato exige fechas contables de hasta 92 días y resumen de todo el filtro.
+- **Alternativas consideradas:** Descargar todos los movimientos para filtrarlos en cliente rompe el límite de memoria; virtualizar 50 filas agrega complejidad sin beneficio; consultar una página por vez conserva el contrato.
+- **Decisión:** Presentar la página actual, guardar únicamente cursores para volver atrás y usar el resumen entregado por la API. Iniciar con los últimos 30 días contables inclusivos. Compartir la validación pura de fechas y longitud de búsqueda entre la vista y MSW.
+- **Por qué:** Las validaciones no divergen y nunca se agregan 50.000 registros a la vista. El rango inicial está acotado y puede producir un vacío legítimo porque los fixtures pertenecen a octubre de 2026.
+- **Consecuencias y trade-offs:** Hay que seleccionar octubre de 2026 para ver el histórico sintético. Volver a una página solicita los datos de nuevo y puede recibir 429; los botones no intentan saltar a páginas sin cursor.
+- **Dónde se ve:** [movements-page.ts](src/app/features/movements/presentation/movements-page.ts), [movements-flow.ts](src/app/features/movements/application/movements-flow.ts), [movement-filter.ts](src/app/features/movements/domain/movement-filter.ts), [movement-query.ts](src/mocks/movement-query.ts).
+
+### D-19 Cancelación y renderizado seguro de Movimientos
+- **Tema:** experiencia y seguridad
+- **Contexto:** El incidente del enunciado muestra respuestas antiguas sobrescribiendo filtros recientes; las descripciones pueden contener etiquetas no confiables.
+- **Alternativas consideradas:** Filtrar únicamente después de recibir la respuesta todavía permite sobrescrituras; guardar respuestas anteriores consume memoria; usar HTML para resaltar interpreta contenido no confiable.
+- **Decisión:** Cancelar inmediatamente la consulta anterior al cambiar selección/filtros, estabilizar los nuevos filtros durante 250 ms y usar `switchMap`. Resaltar coincidencias literales con segmentos interpolados y `<mark>`. Navegar al aviso `/ingreso` en 401 y dejar 429/503 visibles con reintento manual.
+- **Por qué:** Solo la última selección puede actualizar el estado. No se interpreta `innerHTML`, ni se intenta recuperar automáticamente de rate limiting o una sesión vencida.
+- **Consecuencias y trade-offs:** Cambiar filtros solicita de nuevo desde el primer cursor y el reintento puede continuar en la página que falló. El aviso no equivale a login ni implementa cierre por inactividad.
+- **Dónde se ve:** [movements-flow.ts](src/app/features/movements/application/movements-flow.ts), [highlight-text.ts](src/app/features/movements/presentation/highlight-text.ts), [session-expired.ts](src/app/core/session-expired.ts), [movements-page.spec.ts](src/app/features/movements/presentation/movements-page.spec.ts).
+
 ## Lo que dejé fuera y por qué
 
-- Pantallas, formularios, estado visual, resaltado de búsquedas y virtualización: esta fase solo implementa contratos, adaptadores y simulación.
+- Pantalla y formulario de Transferencias: la fase de Movimientos no implementa operaciones bancarias de presentación ajenas.
 - Autenticación real, lectura de la cookie HttpOnly, persistencia de sesión y nuevos endpoints: contradicen el alcance.
-- Aviso a los cuatro minutos, cierre a los cinco minutos de inactividad de usuario y redirección a `/ingreso`: requieren coordinación de aplicación, todavía ausente.
+- Aviso a los cuatro minutos y cierre a los cinco minutos de inactividad de usuario: requieren coordinación de sesión de aplicación, todavía ausente. La navegación a `/ingreso` en 401 solo muestra un aviso.
 - Nuevos trackers, NgRx, dependencias de schemas o de dinero: no son necesarios para este contrato.
-- Medición de 2 segundos, 150 MB, red de 1,5 Mbps, tamaño promedio de 0,9 KB por fila y accesibilidad: no hay una vista bancaria cuya experiencia permita comprobarlos. Los fixtures no acreditan esos límites.
+- Medición de 2 segundos, 150 MB, red de 1,5 Mbps, tamaño promedio de 0,9 KB por fila y accesibilidad en navegadores objetivo: las pruebas unitarias no acreditan esos límites.
 - Horas de inicio/fin: no se inventan ni se equipara la infraestructura terminada con la Parte 1 completa.
 
 ## Verificación realizada
@@ -186,11 +204,12 @@ Inicio: pendiente de confirmación · Fin de la Parte 1: pendiente · Fin: pendi
 - Recorrido HTTP de los 50.000 registros, sin IDs repetidos y con agregados monetarios completos; determinismo y reconciliación de saldos del generador.
 - Reintentos concurrentes y con cuerpo distinto, expiración/uso único de clave, aislamiento de instancias y frontera temporal del rate limit.
 - Ejecución del generador CLI, Jest, ESLint, TypeScript estricto de specs y builds de desarrollo/producción.
-- Las pruebas Node no son una auditoría de cookies reales, CSP, accesibilidad ni rendimiento de la futura UI.
+- Pruebas TestBed de selector, rangos, búsqueda, cancelación, resumen, cursores, errores y descripción con etiquetas como texto.
+- Las pruebas Node y de componentes no son una auditoría de cookies reales, CSP, accesibilidad ni rendimiento medido de la UI.
 
 ## Si tuviera más tiempo
 
-- Implementar los casos de uso y pantallas exigidos, con cancelación de búsqueda, manejo visible de errores, virtualización y formulario accesible.
+- Implementar el flujo de Transferencias y la coordinación de inactividad; medir el rendimiento y añadir virtualización solo si una página mayor la justifica.
 - Verificar la API real y cerrar los supuestos de errores no detallados, sesión y estados de transferencia.
 - Medir el recorrido con navegadores objetivo y recursos del enunciado; ajustar datos y carga para representar el tamaño de respuesta indicado.
 - Ampliar pruebas end-to-end para sesión, CSP y accesibilidad automática una vez exista presentación.
