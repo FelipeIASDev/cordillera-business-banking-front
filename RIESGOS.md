@@ -1,0 +1,52 @@
+# Riesgos técnicos — DS-FE-20261119-yq29
+
+## Alcance y escala
+
+Registro de la entrega existente, no de una solución bancaria terminada. Los faltantes no se ocultan como riesgos hipotéticos: donde ya hay una brecha se indica **observado**.
+
+- **Probabilidad alta:** condición presente o probable al ejecutar el escenario indicado.
+- **Media:** depende de volumen, integración o uso aún no medido.
+- **Baja:** requiere condiciones poco frecuentes; no equivale a imposible.
+- **Impacto alto:** operación/datos/sesión afectados o incumplimiento de un requisito obligatorio.
+- **Medio:** degradación, mantenimiento o demostración afectados sin un error monetario probado.
+- **Prioridad P0:** resolver antes de declarar completo el reto o habilitar operaciones reales. **P1:** siguiente iteración de validación/integración. **P2:** mantenimiento.
+
+Son estimaciones cualitativas, no frecuencias calculadas. Las mitigaciones propuestas **no están implementadas** salvo que la columna de evidencia lo diga. No se realizó una auditoría de seguridad ni una certificación no funcional.
+
+## Registro
+
+| ID / prioridad | Riesgo y evidencia actual | Probabilidad | Impacto | Mitigación y criterio de cierre |
+|---|---|---|---|---|
+| R-01 / P0 | **Parte 2 no implementada (observado).** Hay contratos, adaptador y POST simulado, pero ninguna pantalla/ruta, confirmación, errores por campo o pruebas de formulario. | Alta | Alto | Implementar el flujo descrito en la sección “Si tuviera más tiempo” de [DECISIONES.md](DECISIONES.md). Cerrar con pruebas de validación, confirmación, envío, respuesta perdida/reintento con la misma llave y accesibilidad. No habilitar transferencias reales antes. |
+| R-02 / P0 | **Inactividad ausente (observado).** No hay aviso a 4 min ni cierre a 5 min. La reacción al 401 es local a Movimientos y `/ingreso` es solo un aviso. | Alta | Alto | Coordinar actividad/vencimiento con el host, cancelar operaciones, limpiar datos sensibles y probar los bordes 4/5 min, continuación y 401 durante edición/envío. No agregar un endpoint de renovación no especificado. Evidencia: [flujo actual](src/app/features/movements/application/movements-flow.ts). |
+| R-03 / P0 | **Tipado de pruebas falla (observado).** El chequeo `tsc` produce tres TS7006 en `_`, `filter` y `message`; Jest transpila y pasa sin detectarlo. | Alta | Medio | Tipar el caso parametrizado en [movements-page.spec.ts](src/app/features/movements/presentation/movements-page.spec.ts), sin relajar `strict` ni eliminar casos. Cerrar cuando Jest, lint, `tsc` de specs y build pasen juntos. |
+| R-04 / P0 | **Accesibilidad y navegadores no acreditados.** `lang="en"` con UI española es un defecto observado; faltan auditoría automática, teclado/lector y matriz Chrome/Edge/Firefox de dos últimas versiones. Labels, tabla y foco visible son solo mitigación parcial. | Alta | Alto | Corregir idioma, auditar todos los estados con herramienta automática, comprobar foco, anuncios y contraste manualmente. Registrar versiones/resultados; repetir cuando exista Transferencias. Evidencia: [index.html](src/index.html), [template](src/app/features/movements/presentation/movements-page.html), [estilos](src/app/features/movements/presentation/movements-page.scss). |
+| R-05 / P1 | **Espera 429 incompleta (observado).** El botón espera entre 1 y 60 s; cambiar filtros cancela la espera y encabezados mayores de 60 se recortan. Pueden salir nuevas peticiones antes de lo indicado. | Alta al usar esos escenarios | Medio | Acordar política compartida por sesión y respetar los segundos del servidor sin recorte arbitrario; conservar cancelación de resultados obsoletos. Probar cambios de criterio durante espera, valores >60, repetición de 429 y ambas pantallas sin retry infinito. Evidencia: [retryAfterSeconds y updateSelection](src/app/features/movements/application/movements-flow.ts). |
+| R-06 / P1 | **Primeras filas <2 s no demostrado.** Se usa paginación, pero no hay medición a 1,5 Mbps, caché fría/caliente, equipo de 4 GB ni filas de 0,9 KB promedio. La búsqueda añade 250 ms intencionales. | Media | Alto | Medir arranque, primer request, respuesta y render con red/CPU representativas. Registrar tamaños y condiciones; no confundir tiempos de Jest/build con tiempo de primera fila. Cerrar al verificar <2 s en el escenario exigido. |
+| R-07 / P1 | **Memoria y bloqueos del mock no medidos.** La primera lectura de cuentas genera 53.142 movimientos; el catálogo filtra/agrega sincrónicamente y mantiene dataset + última selección. La vista solo retiene una página, no toda la pestaña. | Media | Alto | Perfilar hilo principal y heap durante recorrido de Recaudo, búsquedas y montajes repetidos. Si el coste está en generación/filtrado, precalcular o sacar ese trabajo del hilo de UI; si está en DOM, valorar CDK. Repetir hasta verificar ≤150 MB durante jornada representativa. Evidencia: [data.ts](src/mocks/data.ts), [simulation.ts](src/mocks/simulation.ts), [movement-catalog.ts](src/mocks/movement-catalog.ts). |
+| R-08 / P0 antes de un despliegue real | **Seguridad del host sin integrar/verificar.** El contexto MSW no autentica; faltan validación real de cookies, CSP, políticas de caché y expiración. No hay escrituras propias de datos bancarios en storage, pero eso no audita al host/navegador. | Alta si se confunde demo con producción | Alto | Host debe entregar cookies oficiales, backend validar sesión/CSRF, y servidor aplicar CSP sin scripts inline/eval y caché adecuada para datos sensibles. Probar errores, encabezados, navegación y almacenamiento efectivo; no usar fixtures como credenciales. Evidencia: [app.config.ts](src/app/app.config.ts), [browser.ts](src/mocks/browser.ts), [main.ts](src/main.ts). |
+| R-09 / P1 | **Producción no tiene API incluida (observado).** El build elimina MSW; sin host/backend `/v1` no funcionará. Service Workers bloqueados también impiden la demo de desarrollo. | Alta en un hosting estático aislado | Alto | Ejecutar demo con `npm start` en localhost. Para desplegar, proveer API del mismo origen, HTTPS, cookies y fallback de rutas SPA; probar un clon limpio y el contexto del host. No activar MSW en producción para ocultar el faltante. Evidencia: [angular.json](angular.json), [README.md](README.md). |
+| R-10 / P1 | **Garantías del mock no equivalen a banca real.** Estado/idempotencia solo por instancia; recargar pierde respuestas. `EN_PROCESO` no reserva saldos ni liquida. Histórico no recibe transferencias. | Alta si se extrapola la simulación | Alto | Mantener estas limitaciones explícitas y probar contra backend antes de operaciones reales. La UI futura debe crear un UUID por intento lógico y reutilizarlo ante incertidumbre; no confiar solo en deshabilitar un botón. Evidencia: [handlers.ts](src/mocks/handlers.ts), [simulation.ts](src/mocks/simulation.ts). |
+| R-11 / P2 | **Crecimiento de estado auxiliar.** Map de resultados idempotentes sin TTL/límite; lista de cursores aumenta con páginas visitadas. No se midió una sesión prolongada. | Media | Medio | Medir crecimiento y acordar vida útil de la sesión/llaves antes de introducir expiraciones que permitan doble procesamiento. Reiniciar fixtures en pruebas y no guardar payloads sensibles. Evidencia: [simulation.ts](src/mocks/simulation.ts), [movements-flow.ts](src/app/features/movements/application/movements-flow.ts). |
+| R-12 / P1 | **Integración confía en tipos estáticos.** HttpClient no valida respuestas runtime; 400 de consulta muestra texto genérico. El contrato de Extractos ni siquiera está definido. | Media al integrar otro servidor | Medio | Añadir validación acotada en la frontera si el backend requiere defensa ante JSON inválido, y mapeo seguro de errores. Acordar contrato de Extractos antes de crear modelos/handler. Evidencia: [adaptador](src/app/features/movements/infrastructure/movements-http.ts), [guía](GUIA-EXTENSION.md). |
+| R-13 / P2 | **Deriva documental y de entrega (observado).** `.github` está ignorado/no versionado y el README interno de Movimientos aún dice que no hay presentación. Dos horarios no están registrados. | Alta | Medio | Usar los cinco documentos raíz como cierre; compartir el enunciado por el canal permitido, revisar si corresponde versionarlo y sincronizar el README interno en otra revisión. Confirmar con el candidato los horarios reales; no derivarlos de commits ni del límite. Evidencia: [.gitignore](.gitignore), [README interno](src/app/features/movements/README.md), [DECISIONES.md](DECISIONES.md). |
+| R-14 / P2 | **Mantenimiento de dependencias y suite.** CDK instalado sin uso, entorno Node no fijado por `engines`; no hay E2E, auditoría de dependencias ni umbral de cobertura configurado. No se infiere una vulnerabilidad de ello. | Media | Medio | Mantener `npm ci`/lockfile y documentar entorno comprobado. Revisar CDK con evidencia de necesidad, automatizar chequeos existentes y ampliar pruebas de integración/navegador. No afirmar cobertura total ni ausencia de vulnerabilidades. Evidencia: [package.json](package.json), [jest.config.js](jest.config.js). |
+
+## Protecciones existentes, sin convertirlas en certificaciones
+
+- Cancelación inmediata, `switchMap`, debounce solo en búsqueda y filtros idénticos omitidos reducen el patrón de [INC-88213](INCIDENTE.md).
+- HttpClient conserva contratos/errores; XSRF tiene los nombres requeridos.
+- Interpolación de texto no confiable, sin `innerHTML`, protege el resaltado en el caso probado.
+- Importes en texto y cálculos con BigInt evitan el redondeo de coma flotante.
+- Paginación conserva una página de filas, pero no elimina el dataset del mock.
+- `takeUntilDestroyed` y cancelación de HTTP están cubiertos por pruebas, pero no prueban una jornada sin retenciones.
+
+## Orden recomendado de continuación
+
+1. Resolver R-03 y los defectos básicos de accesibilidad; volver a validar la base.
+2. Completar Parte 2 y sesión (R-01/R-02); cerrar integración de seguridad antes de habilitar una operación real (R-08).
+3. Medir R-06/R-07, corregir según perfil y verificar los umbrales, no solo el resultado de tests.
+4. Completar matriz de navegadores/accesibilidad y robustecer 429, host y contrato (R-04/R-05/R-09/R-12).
+5. Revisar estado prolongado, dependencias y documentación (R-10/R-11/R-13/R-14).
+
+La entrega sigue siendo parcial hasta cerrar los requisitos obligatorios señalados. Los resultados actuales y el alcance exacto de las comprobaciones están en [DECISIONES.md](DECISIONES.md).
