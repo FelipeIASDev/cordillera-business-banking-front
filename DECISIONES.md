@@ -183,10 +183,37 @@ Inicio: pendiente de confirmación · Fin de la Parte 1: pendiente · Fin: pendi
 - **Tema:** experiencia y seguridad
 - **Contexto:** El incidente del enunciado muestra respuestas antiguas sobrescribiendo filtros recientes; las descripciones pueden contener etiquetas no confiables.
 - **Alternativas consideradas:** Filtrar únicamente después de recibir la respuesta todavía permite sobrescrituras; guardar respuestas anteriores consume memoria; usar HTML para resaltar interpreta contenido no confiable.
-- **Decisión:** Cancelar inmediatamente la consulta anterior al cambiar selección/filtros, estabilizar los nuevos filtros durante 250 ms y usar `switchMap`. Resaltar coincidencias literales con segmentos interpolados y `<mark>`. Navegar al aviso `/ingreso` en 401 y dejar 429/503 visibles con reintento manual.
-- **Por qué:** Solo la última selección puede actualizar el estado. No se interpreta `innerHTML`, ni se intenta recuperar automáticamente de rate limiting o una sesión vencida.
-- **Consecuencias y trade-offs:** Cambiar filtros solicita de nuevo desde el primer cursor y el reintento puede continuar en la página que falló. El aviso no equivale a login ni implementa cierre por inactividad.
+- **Decisión:** Cancelar inmediatamente la consulta anterior al cambiar selección/filtros y usar `switchMap`. Resaltar coincidencias literales con segmentos interpolados y `<mark>`. La política de debounce, 429 y 401 se precisa en D-20 a D-22.
+- **Por qué:** Solo la última selección puede actualizar el estado. No se interpreta `innerHTML`.
+- **Consecuencias y trade-offs:** Cambiar filtros solicita de nuevo desde el primer cursor. El aviso `/ingreso` no equivale a login ni implementa cierre por inactividad.
 - **Dónde se ve:** [movements-flow.ts](src/app/features/movements/application/movements-flow.ts), [highlight-text.ts](src/app/features/movements/presentation/highlight-text.ts), [session-expired.ts](src/app/core/session-expired.ts), [movements-page.spec.ts](src/app/features/movements/presentation/movements-page.spec.ts).
+
+### D-20 Debounce solo para la búsqueda y deduplicación de filtros
+- **Tema:** concurrencia
+- **Contexto:** INC-88213 muestra una consulta por carácter (r02–r07, ~100 ms entre ellas) sin espera.
+- **Alternativas consideradas:** `debounceTime` antes de `switchMap` deja viva la consulta anterior durante la espera; aplicar la espera a cuenta, fechas y paginación retrasa acciones discretas; `setTimeout` no es cancelable por el flujo.
+- **Decisión:** La invalidación ocurre al instante en cada cambio (`requests.next(null)`); un `timer(250 ms)` dentro del `switchMap` espera únicamente cuando cambia la búsqueda. Cuenta, fechas, paginación y reintento consultan sin espera. `setFilters` ignora filtros idénticos a los vigentes.
+- **Por qué:** Se conserva la cancelación inmediata y se evita una consulta por pulsación o por emisiones repetidas.
+- **Consecuencias y trade-offs:** La respuesta a la escritura tarda 250 ms más; el valor es una constante sin medición con usuarios.
+- **Dónde se ve:** [movements-flow.ts](src/app/features/movements/application/movements-flow.ts), [movements-page.spec.ts](src/app/features/movements/presentation/movements-page.spec.ts).
+
+### D-21 Recuperación controlada ante 429
+- **Tema:** errores
+- **Contexto:** El incidente muestra 429 con `retry_after_s=1` y un error (r03) que el usuario no vio.
+- **Alternativas consideradas:** Reintento automático (riesgo de bucles y más carga); ignorar `Retry-After`; `setTimeout`.
+- **Decisión:** Mostrar el mensaje con la espera indicada por `Retry-After` (por defecto 1 s, máximo 60 s), deshabilitar el reintento manual con una cuenta regresiva basada en `timer`, cancelarla al cambiar filtros y aplicar lo mismo a la carga de cuentas.
+- **Por qué:** Respeta al servidor sin reintentos infinitos y con estado visible.
+- **Consecuencias y trade-offs:** El usuario espera aunque el límite haya expirado antes; cambiar un filtro reinicia la consulta y puede recibir otro 429.
+- **Dónde se ve:** [movements-flow.ts](src/app/features/movements/application/movements-flow.ts), [movements-page.html](src/app/features/movements/presentation/movements-page.html).
+
+### D-22 401 terminal y suscripciones acotadas
+- **Tema:** sesión y ciclo de vida
+- **Contexto:** Tras un 401 el flujo seguía aceptando filtros y reintentos; la carga de cuentas podía solaparse.
+- **Alternativas consideradas:** Solo navegar a `/ingreso`; destruir el componente manualmente.
+- **Decisión:** Un 401 marca la sesión como vencida, cancela consultas y cuenta regresiva, oculta los reintentos, ignora nuevos filtros y navega a `/ingreso`. La carga de cuentas cancela la anterior. Todas las suscripciones usan `takeUntilDestroyed`.
+- **Por qué:** Evita consultas con sesión inválida y fugas como las del incidente (línea 36: 4 suscripciones de scroll y 4 montajes).
+- **Consecuencias y trade-offs:** Recuperarse exige volver a entrar al módulo; no hay login real.
+- **Dónde se ve:** [movements-flow.ts](src/app/features/movements/application/movements-flow.ts), [movements-page.spec.ts](src/app/features/movements/presentation/movements-page.spec.ts).
 
 ## Lo que dejé fuera y por qué
 

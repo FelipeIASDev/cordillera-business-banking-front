@@ -92,11 +92,9 @@ describe('Movements accounts and initial results', () => {
     expect(rendered().textContent).toContain('Salida −');
   }));
 
-  it('should clear previous account results and restart pagination on account change', async () => {
+  it('should clear previous account results and restart pagination on account change', fakeAsync(() => {
     loadAccounts();
-    await new Promise((resolve) => setTimeout(resolve, SEARCH_SETTLE_MS + 20));
-    controller.expectOne((request) => request.url.endsWith('/movimientos'))
-      .flush(movementPage([credit], 'cursor-one'));
+    requestAfterSettling().flush(movementPage([credit], 'cursor-one'));
     expect(rendered().textContent).toContain(credit.referencia);
     const select = rendered().querySelector('#account') as HTMLSelectElement;
     expect(select.options[1]?.value).toBe('CTA-0077');
@@ -104,21 +102,20 @@ describe('Movements accounts and initial results', () => {
     select.dispatchEvent(new Event('change'));
     expect(rendered().textContent).toContain('Cargando movimientos');
     expect(rendered().textContent).not.toContain(credit.referencia);
-    await new Promise((resolve) => setTimeout(resolve, SEARCH_SETTLE_MS + 20));
-    const request = controller.expectOne((request) => request.url.endsWith('/movimientos'));
+    const request = controller.expectOne((candidate) => candidate.url.endsWith('/movimientos'));
     expect(request.request.url).toContain('CTA-0077');
     expect(request.request.params.has('cursor')).toBe(false);
     request.flush(movementPage([debit]));
     expect(rendered().textContent).toContain(debit.referencia);
     expect(rendered().textContent).not.toContain(credit.referencia);
-  });
+  }));
 });
 
 describe('Movements account and date errors', () => {
   it('should show an account load error and allow retrying', fakeAsync(() => {
     controller.expectOne('/v1/cuentas').flush(null, { status: 503, statusText: 'Unavailable' });
     expect(rendered().getAttribute('role')).not.toBe('alert');
-    expect(rendered().textContent).toContain('No fue posible cargar las cuentas');
+    expect(rendered().textContent).toContain('temporalmente');
     const retry = rendered().querySelector('button') as HTMLButtonElement;
     retry.click();
     loadAccounts();
@@ -138,6 +135,7 @@ describe('Movements account and date errors', () => {
     ['invalid date', { desde: '2026-02-30' }, 'fechas contables válidas'],
   ])('should not request movements for %s', fakeAsync((_, filter, message) => {
     loadAccounts();
+    requestAfterSettling();
     fixture.componentInstance.filters.patchValue(filter);
     tick(SEARCH_SETTLE_MS);
     expect(rendered().textContent).toContain(message);
@@ -146,6 +144,7 @@ describe('Movements account and date errors', () => {
 
   it('should reject reversed dates and a range longer than 92 inclusive days', fakeAsync(() => {
     loadAccounts();
+    requestAfterSettling();
     const filters = fixture.componentInstance.filters;
     const to = filters.controls.hasta.value;
     filters.controls.desde.setValue('2027-01-01');
@@ -244,28 +243,139 @@ describe('Movements cursor pagination', () => {
 });
 
 describe('Movements API errors', () => {
-  it.each([
-    [429, { 'Retry-After': '1' }, 'Espera 1 segundo'],
-    [503, {}, 'temporalmente'],
-  ])('should show an explicit error for HTTP %s and allow a retry', fakeAsync((status, headers, message) => {
+  it('should show an explicit error for HTTP 503 and allow an immediate retry', fakeAsync(() => {
     loadAccounts();
-    requestAfterSettling().flush(null, { status, statusText: 'Failure', headers });
-    expect(rendered().textContent).toContain(message);
-    const retry = rendered().querySelector('button:not([disabled])') as HTMLButtonElement;
-    const errorButton = [...rendered().querySelectorAll('button')].find((button) =>
-      button.textContent?.includes('Reintentar consulta')) as HTMLButtonElement;
-    expect(retry).not.toBeNull();
-    errorButton.click();
+    requestAfterSettling().flush(null, { status: 503, statusText: 'Failure' });
+    expect(rendered().textContent).toContain('temporalmente');
+    retryButton().click();
     controller.expectOne((request) => request.url.endsWith('/movimientos')).flush(movementPage([credit]));
     expect(rendered().textContent).toContain(credit.referencia);
   }));
 
-  it('should navigate to ingreso when the session expires', fakeAsync(() => {
+  it('should block retrying for the Retry-After period after HTTP 429', fakeAsync(() => {
+    loadAccounts();
+    requestAfterSettling().flush(null, {
+      status: 429, statusText: 'Too Many Requests', headers: { 'Retry-After': '2' },
+    });
+    expect(rendered().textContent).toContain('Espera 2 segundos');
+    expect(retryButton().disabled).toBe(true);
+    tick(1000);
+    expect(retryButton().disabled).toBe(true);
+    expect(rendered().textContent).toContain('Podrás reintentar en 1 s');
+    tick(1000);
+    expect(retryButton().disabled).toBe(false);
+    retryButton().click();
+    controller.expectOne((request) => request.url.endsWith('/movimientos')).flush(movementPage([credit]));
+    expect(rendered().textContent).toContain(credit.referencia);
+  }));
+
+  it('should show the rate limit message when accounts cannot be loaded', fakeAsync(() => {
+    controller.expectOne('/v1/cuentas').flush(null, {
+      status: 429, statusText: 'Too Many Requests', headers: { 'Retry-After': '1' },
+    });
+    expect(rendered().textContent).toContain('Espera 1 segundo');
+    expect((rendered().querySelector('button') as HTMLButtonElement).disabled).toBe(true);
+    tick(1000);
+    expect((rendered().querySelector('button') as HTMLButtonElement).disabled).toBe(false);
+  }));
+
+  it('should navigate to ingreso and stop querying when the session expires', fakeAsync(() => {
     loadAccounts();
     requestAfterSettling().flush({ codigo: 'SESION_VENCIDA' }, {
       status: 401, statusText: 'Unauthorized',
     });
     tick();
     expect(TestBed.inject(Router).url).toBe('/ingreso');
+    expect(rendered().textContent).not.toContain('Reintentar');
+    fixture.componentInstance.filters.controls.q.setValue('PSE');
+    tick(SEARCH_SETTLE_MS);
+    controller.expectNone((request) => request.url.endsWith('/movimientos'));
   }));
 });
+
+describe('Movements concurrency', () => {
+  it('should send one request for rapid typing after the debounce period', fakeAsync(() => {
+    loadAccounts();
+    requestAfterSettling();
+    const search = fixture.componentInstance.filters.controls.q;
+    ['PRO', 'PROV', 'PROVE', 'PROVEE'].forEach((value) => {
+      search.setValue(value);
+      tick(SEARCH_SETTLE_MS / 5);
+    });
+    controller.expectNone((request) => request.url.endsWith('/movimientos'));
+    tick(SEARCH_SETTLE_MS);
+    const request = controller.expectOne((candidate) => candidate.url.endsWith('/movimientos'));
+    expect(request.request.params.get('q')).toBe('PROVEE');
+  }));
+
+  it('should not query again when the same filters are emitted', fakeAsync(() => {
+    loadAccounts();
+    requestAfterSettling().flush(movementPage([credit]));
+    fixture.componentInstance.filters.patchValue(fixture.componentInstance.filters.getRawValue());
+    tick(SEARCH_SETTLE_MS);
+    controller.expectNone((request) => request.url.endsWith('/movimientos'));
+    expect(rendered().textContent).toContain(credit.referencia);
+  }));
+});
+
+describe('Movements invalidation and lifecycle', () => {
+  it('should keep the latest results when an older response arrives after a newer one', fakeAsync(() => {
+    loadAccounts();
+    const search = fixture.componentInstance.filters.controls.q;
+    requestAfterSettling();
+    search.setValue('PROV');
+    const older = requestAfterSettling();
+    search.setValue('NOMINA');
+    const newer = requestAfterSettling();
+    expect(older.cancelled).toBe(true);
+    newer.flush(movementPage([credit]));
+    expect(rendered().textContent).toContain(credit.referencia);
+    expect(rendered().textContent).not.toContain(debit.referencia);
+  }));
+
+  it('should cancel an outstanding search when the account or dates change', fakeAsync(() => {
+    loadAccounts();
+    const first = requestAfterSettling();
+    fixture.componentInstance.filters.controls.desde.setValue('2026-10-01');
+    expect(first.cancelled).toBe(true);
+    const second = requestAfterSettling();
+    fixture.componentInstance.filters.controls.q.setValue('PSE');
+    tick(SEARCH_SETTLE_MS);
+    const third = controller.expectOne((request) => request.url.endsWith('/movimientos'));
+    expect(second.cancelled).toBe(true);
+    const select = rendered().querySelector('#account') as HTMLSelectElement;
+    select.value = 'CTA-0077';
+    select.dispatchEvent(new Event('change'));
+    expect(third.cancelled).toBe(true);
+    expect(controller.expectOne((request) => request.url.includes('CTA-0077'))).toBeDefined();
+  }));
+
+  it('should cancel a pending search and clear results when the search is cleared', fakeAsync(() => {
+    loadAccounts();
+    requestAfterSettling().flush(movementPage([credit]));
+    const search = fixture.componentInstance.filters.controls.q;
+    search.setValue('PSE');
+    search.setValue('');
+    tick(SEARCH_SETTLE_MS);
+    const request = controller.expectOne((candidate) => candidate.url.endsWith('/movimientos'));
+    expect(request.request.params.has('q')).toBe(false);
+  }));
+});
+
+describe('Movements lifecycle', () => {
+  it('should cancel requests and ignore later emissions after the component is destroyed', fakeAsync(() => {
+    loadAccounts();
+    const pending = requestAfterSettling();
+    const filters = fixture.componentInstance.filters;
+    fixture.destroy();
+    expect(pending.cancelled).toBe(true);
+    filters.controls.q.setValue('PSE');
+    tick(SEARCH_SETTLE_MS);
+    controller.expectNone((request) => request.url.endsWith('/movimientos'));
+  }));
+});
+
+function retryButton(): HTMLButtonElement {
+  return [...rendered().querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('Reintentar consulta')) as HTMLButtonElement;
+}

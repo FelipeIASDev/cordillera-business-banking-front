@@ -6,8 +6,14 @@
     <p role="status">Cargando cuentas…</p>
   } @else if (flow.accountsState() === 'error') {
     <div role="alert">
-      <p>No fue posible cargar las cuentas.</p>
-      <button type="button" (click)="flow.loadAccounts(filters.getRawValue())">Reintentar</button>
+      <p>{{ flow.accountsMessage() }}</p>
+      @if (!flow.sessionExpired()) {
+        <button type="button" [disabled]="flow.retryWaitSeconds() > 0"
+          (click)="flow.loadAccounts(filters.getRawValue())">Reintentar</button>
+        @if (flow.retryWaitSeconds() > 0) {
+          <p role="status">Podrás reintentar en {{ flow.retryWaitSeconds() }} s.</p>
+        }
+      }
     </div>
   } @else if (flow.accountsState() === 'empty') {
     <p role="status">No hay cuentas disponibles.</p>
@@ -48,7 +54,14 @@
     } @else if (flow.state() === 'error') {
       <div role="alert">
         <p>{{ flow.errorMessage() }}</p>
-        <button type="button" (click)="flow.retry()">Reintentar consulta</button>
+        @if (!flow.sessionExpired()) {
+          <button type="button" [disabled]="flow.retryWaitSeconds() > 0" (click)="flow.retry()">
+            Reintentar consulta
+          </button>
+          @if (flow.retryWaitSeconds() > 0) {
+            <p role="status">Podrás reintentar en {{ flow.retryWaitSeconds() }} s.</p>
+          }
+        }
       </div>
     }
 
